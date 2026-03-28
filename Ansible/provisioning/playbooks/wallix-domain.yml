@@ -1,0 +1,84 @@
+---
+# playbooks/wallix-domain.yml - Domain configuration provisioning
+#
+# Manages authentication domains (LDAP, AD, RADIUS) and global domains
+# for WALLIX Bastion using the wallix-domains role.
+#
+# Usage:
+#   ansible-playbook playbooks/wallix-domain.yml -i inventories/dev/hosts.ini \
+#     -e wallix_bastion_host=10.10.122.15 \
+#     --vault-password-file <(printf "vault_password")
+#
+# With custom domain data:
+#   ansible-playbook playbooks/wallix-domain.yml -i inventories/dev/hosts.ini \
+#     -e wallix_bastion_host=10.10.122.15 \
+#     -e @vars/data/domains.yml \
+#     --vault-password-file <(printf "vault_password")
+#
+# Selective execution via tags:
+#   --tags auth_domains     # Only manage authentication domains
+#   --tags ldap             # Only manage LDAP domains
+#   --tags ad               # Only manage Active Directory domains
+#   --tags radius           # Only manage RADIUS domains
+#   --tags global_domains   # Only manage global domains
+#   --tags validate         # Only run validation
+
+- name: WALLIX Bastion - Domain Configuration
+  hosts: localhost
+  gather_facts: false
+  connection: local
+
+  pre_tasks:
+    - name: Set connection defaults
+      set_fact:
+        wallix_api_protocol: "{{ wallix_api.protocol | default('https') }}"
+        wallix_api_port: "{{ wallix_api.port | default(443) }}"
+
+    - name: Build API base URL
+      set_fact:
+        wallix_api: "{{ wallix_api | combine({'base_url': wallix_api_protocol ~ '://' ~ wallix_bastion_host ~ ':' ~ wallix_api_port ~ '/api'}) }}"
+
+    - name: Display domain provisioning target
+      debug:
+        msg:
+          - "WALLIX Bastion - Domain Configuration"
+          - "Target: {{ wallix_api.base_url }}"
+          - "Mode: {{ 'DRY RUN' if (wallix_domains.operation_mode | default('apply')) == 'dry_run' else 'EXECUTE' }}"
+
+  tasks:
+    # =========================================================================
+    # STEP 1: Authentication
+    # =========================================================================
+    - name: "Step 1: Authenticate to Bastion"
+      include_role:
+        name: wallix-auth
+      tags: [auth, always]
+
+    - name: Verify authentication
+      assert:
+        that:
+          - wallix_session_cookie is defined
+          - wallix_session_cookie | length > 0
+        fail_msg: "Authentication failed - no session cookie"
+        success_msg: "Authentication successful"
+      tags: [auth]
+
+    # =========================================================================
+    # STEP 2: Domain Configuration
+    # =========================================================================
+    - name: "Step 2: Configure Domains"
+      include_role:
+        name: wallix-domains
+      tags: [domains]
+
+    # =========================================================================
+    # SUMMARY
+    # =========================================================================
+    - name: Display domain configuration summary
+      debug:
+        msg:
+          - "DOMAIN CONFIGURATION COMPLETE"
+          - "======================================"
+          - "Bastion: {{ wallix_bastion_host }}"
+          - "API: {{ wallix_api.base_url }}"
+      tags: [always]

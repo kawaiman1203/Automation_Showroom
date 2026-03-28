@@ -1,0 +1,86 @@
+---
+# playbooks/wallix-config.yml - System configuration provisioning
+#
+# Manages base system configuration for WALLIX Bastion including
+# SMTP, NTP, certificates, network, license, and security settings
+# using the wallix-config role.
+#
+# Usage:
+#   ansible-playbook playbooks/wallix-config.yml -i inventories/dev/hosts.ini \
+#     -e wallix_bastion_host=10.10.122.15 \
+#     --vault-password-file <(printf "vault_password")
+#
+# With custom configuration data:
+#   ansible-playbook playbooks/wallix-config.yml -i inventories/dev/hosts.ini \
+#     -e wallix_bastion_host=10.10.122.15 \
+#     -e @vars/data/config.yml \
+#     --vault-password-file <(printf "vault_password")
+#
+# Selective execution via tags:
+#   --tags system           # Only manage system configuration
+#   --tags license          # Only manage license configuration
+#   --tags certificates     # Only manage certificate configuration
+#   --tags time             # Only manage time/NTP configuration
+#   --tags network          # Only manage network configuration
+#   --tags backup           # Only manage backup configuration
+#   --tags validate         # Only run validation
+
+- name: WALLIX Bastion - System Configuration
+  hosts: localhost
+  gather_facts: false
+  connection: local
+
+  pre_tasks:
+    - name: Set connection defaults
+      set_fact:
+        wallix_api_protocol: "{{ wallix_api.protocol | default('https') }}"
+        wallix_api_port: "{{ wallix_api.port | default(443) }}"
+
+    - name: Build API base URL
+      set_fact:
+        wallix_api: "{{ wallix_api | combine({'base_url': wallix_api_protocol ~ '://' ~ wallix_bastion_host ~ ':' ~ wallix_api_port ~ '/api'}) }}"
+
+    - name: Display system configuration target
+      debug:
+        msg:
+          - "WALLIX Bastion - System Configuration"
+          - "Target: {{ wallix_api.base_url }}"
+          - "Mode: {{ 'DRY RUN' if (wallix_config_mode | default('normal')) == 'dry_run' else 'EXECUTE' }}"
+
+  tasks:
+    # =========================================================================
+    # STEP 1: Authentication
+    # =========================================================================
+    - name: "Step 1: Authenticate to Bastion"
+      include_role:
+        name: wallix-auth
+      tags: [auth, always]
+
+    - name: Verify authentication
+      assert:
+        that:
+          - wallix_session_cookie is defined
+          - wallix_session_cookie | length > 0
+        fail_msg: "Authentication failed - no session cookie"
+        success_msg: "Authentication successful"
+      tags: [auth]
+
+    # =========================================================================
+    # STEP 2: System Configuration
+    # =========================================================================
+    - name: "Step 2: Apply System Configuration"
+      include_role:
+        name: wallix-config
+      tags: [config]
+
+    # =========================================================================
+    # SUMMARY
+    # =========================================================================
+    - name: Display system configuration summary
+      debug:
+        msg:
+          - "SYSTEM CONFIGURATION COMPLETE"
+          - "======================================"
+          - "Bastion: {{ wallix_bastion_host }}"
+          - "API: {{ wallix_api.base_url }}"
+      tags: [always]
